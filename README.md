@@ -19,6 +19,15 @@ The corresponding ubuntu packages to get these bindings are:
   - gir1.2-gtk-3.0
   - gir1.2-gdkpixbuf-2.0
   - gir1.2-pango-1.0
+  - gir1.2-rsvg-2.0
+
+Recordings of meetings on the Excalidraw whiteboard (`WhiteboardEngineEvent` with
+`engine=excalidraw` in events.xml) have their elements drawn by bbb-excalidraw-svg, the
+renderer of BigBlueButton's annotated PDF export. It runs as a Node process: `node` must be
+on the PATH, and the script is taken from `BBB_EXCALIDRAW_SVG_CLI`, by default
+`/usr/local/bigbluebutton/bbb-export-annotations/lib/excalidraw-svg/cli.js` (installed by the
+bbb-export-annotations package). Without it, those recordings show the slides without the
+drawings.
 
 You'll need ffmpeg for the video encoding to operate correctly. The version
 included with the current BigBlueButton release is sufficient.

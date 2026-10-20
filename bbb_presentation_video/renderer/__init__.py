@@ -16,6 +16,7 @@ from bbb_presentation_video import events
 from bbb_presentation_video.events import EventsInfo, PerPodEvent, RecordEvent
 from bbb_presentation_video.events.helpers import Color, Size
 from bbb_presentation_video.renderer.cursor import CursorRenderer
+from bbb_presentation_video.renderer.excalidraw import ExcalidrawRenderer
 from bbb_presentation_video.renderer.presentation import PresentationRenderer
 from bbb_presentation_video.renderer.tldraw import TldrawRenderer
 from bbb_presentation_video.renderer.whiteboard import ShapesRenderer
@@ -246,6 +247,9 @@ class Renderer:
         tldraw = TldrawRenderer(
             self.ctx, presentation.transform, self.events.bbb_version
         )
+        excalidraw: Optional[ExcalidrawRenderer[cairo.ImageSurface]] = None
+        if self.events.excalidraw_whiteboard:
+            excalidraw = ExcalidrawRenderer(self.ctx, presentation.transform)
 
         encoder = Encoder(
             self.output, self.width, self.height, self.framerate, self.codec
@@ -279,6 +283,8 @@ class Renderer:
                         continue
 
                 tldraw.update(event)
+                if excalidraw is not None:
+                    excalidraw.update(event)
 
                 if name == "cursor":
                     cursor.update_cursor(cast(events.CursorEvent, event))
@@ -317,6 +323,7 @@ class Renderer:
                     name == "tldraw.add_shape"
                     or name == "tldraw.delete_shape"
                     or name == "tldraw.camera"
+                    or name == "excalidraw.element"
                 ):
                     pass
                 else:
@@ -328,12 +335,17 @@ class Renderer:
                 presentation_changed = presentation.finalize_frame()
                 shapes_changed = shapes.finalize_frame(presentation.transform)
                 tldraw_changed = tldraw.finalize_frame(presentation.transform)
+                excalidraw_changed = (
+                    excalidraw is not None
+                    and excalidraw.finalize_frame(presentation.transform)
+                )
                 cursor_changed = cursor.finalize_frame(presentation.transform)
 
                 if (
                     presentation_changed
                     or shapes_changed
                     or tldraw_changed
+                    or excalidraw_changed
                     or cursor_changed
                 ):
                     # Composite the frame
@@ -351,6 +363,8 @@ class Renderer:
                     # Shapes
                     shapes.render()
                     tldraw.render()
+                    if excalidraw is not None:
+                        excalidraw.render()
 
                     # Cursor
                     cursor.render()
@@ -377,3 +391,5 @@ class Renderer:
             self.pts += self.framestep
 
         encoder.join()
+        if excalidraw is not None:
+            excalidraw.close()

@@ -12,7 +12,7 @@ import attr
 from lxml import etree
 from packaging.version import Version
 
-from bbb_presentation_video.events import tldraw
+from bbb_presentation_video.events import excalidraw, tldraw
 from bbb_presentation_video.events.errors import *
 from bbb_presentation_video.events.helpers import (
     Color,
@@ -402,6 +402,7 @@ class EventsInfo:
     length: Optional[Fraction]
     hide_logo: bool
     tldraw_whiteboard: bool
+    excalidraw_whiteboard: bool = False
 
 
 def parse_events(
@@ -425,6 +426,10 @@ def parse_events(
     shape_rounded = not (bbb_version >= Version("2.0"))
     tldraw_whiteboard = bbb_version >= Version("2.6")
     print(f"Events: tldraw_whiteboard: {tldraw_whiteboard}")
+    # Excalidraw recordings keep the tldraw coordinates for pan/zoom and cursors.
+    engine = root.find("event[@eventname='WhiteboardEngineEvent']/engine")
+    excalidraw_whiteboard = engine is not None and engine.text == "excalidraw"
+    print(f"Events: excalidraw_whiteboard: {excalidraw_whiteboard}")
 
     metadata = root.find("metadata")
     if metadata is None:
@@ -534,6 +539,13 @@ def parse_events(
                         element,
                         shape_slide_off_by_one=shape_slide_off_by_one,
                     )
+                elif name == "ExcalidrawElementEvent":
+                    excalidraw.parse_element(
+                        cast(excalidraw.ElementEvent, event), element
+                    )
+                elif name == "WhiteboardEngineEvent":
+                    # Read once below, before the event loop
+                    continue
                 elif name == "WhiteboardCursorMoveEvent":
                     parse_whiteboard_cursor(
                         cast(WhiteboardCursorEvent, event),
@@ -569,4 +581,5 @@ def parse_events(
         last_timestamp,
         hide_logo=metadata.get("bn-rec-hide-logo", "false") == "true",
         tldraw_whiteboard=tldraw_whiteboard,
+        excalidraw_whiteboard=excalidraw_whiteboard,
     )
