@@ -402,7 +402,7 @@ class EventsInfo:
     length: Optional[Fraction]
     hide_logo: bool
     tldraw_whiteboard: bool
-    excalidraw_whiteboard: bool = False
+    excalidraw_whiteboard: bool
 
 
 def parse_events(
