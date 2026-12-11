@@ -19,6 +19,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib
 from bbb_presentation_video.renderer.tldraw.shape import ImageShape
 
 CairoSomeSurface = TypeVar("CairoSomeSurface", bound=cairo.Surface)
+ImageCache = Dict[str, Optional[GdkPixbuf.Pixbuf]]
 
 IMAGE_EXTENSIONS = frozenset(("gif", "jpeg", "jpg", "png", "webp"))
 """Image types that can be pasted onto the whiteboard and that this renderer can
@@ -36,14 +37,7 @@ costs four bytes per pixel however small the file was, so the dimensions are rea
 from the header and checked before the image itself is read.
 """
 
-_PIXBUF_CACHE: Dict[str, Optional[GdkPixbuf.Pixbuf]] = {}
-"""Images already read, keyed by the file they came from.
-
-A presenter can paste the same upload onto many slides, and the decoded image is
-much larger than the file, so every shape naming a given file shares a single
-decoded copy. A file that could not be read is remembered as well, so it is not
-retried once per shape.
-"""
+MAX_IMAGE_SIDE = 32767  # Maximum image dimension supported by Cairo
 
 
 def upload_filename(src: str) -> Optional[str]:
@@ -68,7 +62,7 @@ def read_pixbuf(filepath: str) -> Optional[GdkPixbuf.Pixbuf]:
     of interrupting the rendering.
     """
     _, width, height = GdkPixbuf.Pixbuf.get_file_info(filepath)
-    if width * height > MAX_IMAGE_PIXELS:
+    if width * height > MAX_IMAGE_PIXELS or max(width, height) > MAX_IMAGE_SIDE:
         print(f"\tTldraw: skipping image with excessive dimensions: {filepath}")
         return None
 
@@ -78,20 +72,22 @@ def read_pixbuf(filepath: str) -> Optional[GdkPixbuf.Pixbuf]:
         print(f"\tTldraw: failed to read image {filepath}: {error}")
         return None
 
-    if pixbuf.get_width() <= 0 or pixbuf.get_height() <= 0:
+    oriented_pixbuf = pixbuf.apply_embedded_orientation()
+    if oriented_pixbuf is None:
+        print(f"\tTldraw: failed to apply embedded orientation to image {filepath}")
+        return None
+
+    if oriented_pixbuf.get_width() <= 0 or oriented_pixbuf.get_height() <= 0:
         print(f"\tTldraw: ignoring empty image {filepath}")
         return None
 
-    return pixbuf
+    return oriented_pixbuf
 
 
-def load_pixbuf(shape: ImageShape, directory: str) -> Optional[GdkPixbuf.Pixbuf]:
-    """Load the image belonging to a shape, sharing it with the other shapes
-    that were given the same file."""
-    if shape.pixbuf_loaded:
-        return shape.pixbuf
-    shape.pixbuf_loaded = True
-
+def load_pixbuf(
+    shape: ImageShape, directory: str, cache: ImageCache
+) -> Optional[GdkPixbuf.Pixbuf]:
+    """Share a decode or a read failure among shapes on the active slide."""
     if shape.src is None:
         return None
 
@@ -100,12 +96,9 @@ def load_pixbuf(shape: ImageShape, directory: str) -> Optional[GdkPixbuf.Pixbuf]
         print(f"\tTldraw: image has an unsupported source: {shape.src}")
         return None
 
-    filepath = path.join(directory, "file-uploads", filename)
-    if filepath not in _PIXBUF_CACHE:
-        _PIXBUF_CACHE[filepath] = read_pixbuf(filepath)
-
-    shape.pixbuf = _PIXBUF_CACHE[filepath]
-    return shape.pixbuf
+    if filename not in cache:
+        cache[filename] = read_pixbuf(path.join(directory, "file-uploads", filename))
+    return cache[filename]
 
 
 def finalize_image(
@@ -113,10 +106,11 @@ def finalize_image(
     id: str,
     shape: ImageShape,
     directory: str,
+    cache: ImageCache,
 ) -> None:
     print(f"\tTldraw: Finalizing Image: {id}")
 
-    pixbuf = load_pixbuf(shape, directory)
+    pixbuf = load_pixbuf(shape, directory, cache)
     if pixbuf is None:
         return
 

@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 from typing import (
-    TYPE_CHECKING,
     Dict,
     List,
     Optional,
@@ -30,9 +29,6 @@ from bbb_presentation_video.renderer.tldraw.utils import (
     SplineType,
     Style,
 )
-
-if TYPE_CHECKING:
-    from gi.repository import GdkPixbuf
 
 BaseShapeSelf = TypeVar("BaseShapeSelf", bound="BaseShapeProto")
 
@@ -265,12 +261,6 @@ class ImageShape(RotatableShapeProto):
     src: Optional[str] = None
     """Location of the image, as recorded by the whiteboard client."""
 
-    pixbuf: Optional[GdkPixbuf.Pixbuf] = None
-    """The decoded image, shared with the other shapes given the same file."""
-
-    pixbuf_loaded: bool = False
-    """Whether loading the image has been attempted, successfully or not."""
-
     # SizedShapeProto
     size: Size = Size(1.0, 1.0)
 
@@ -278,12 +268,7 @@ class ImageShape(RotatableShapeProto):
         super().update_from_data(data)
 
         if "meta" in data and "bbbImageSrc" in data["meta"]:
-            src = data["meta"]["bbbImageSrc"]
-            # Moving or resizing a shape must not discard the decoded image
-            if src != self.src:
-                self.src = src
-                self.pixbuf = None
-                self.pixbuf_loaded = False
+            self.src = data["meta"]["bbbImageSrc"]
 
 
 @attr.s(order=False, slots=True, auto_attribs=True)

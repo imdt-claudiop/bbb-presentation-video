@@ -83,7 +83,11 @@ from bbb_presentation_video.renderer.tldraw.v2.shape.frame import (
 from bbb_presentation_video.renderer.tldraw.v2.shape.hexagon_geo_shape import (
     finalize_hexagon,
 )
-from bbb_presentation_video.renderer.tldraw.v2.shape.image import finalize_image
+from bbb_presentation_video.renderer.tldraw.v2.shape.image import (
+    ImageCache,
+    finalize_image,
+    upload_filename,
+)
 from bbb_presentation_video.renderer.tldraw.v2.shape.oval_geo_shape import finalize_oval
 from bbb_presentation_video.renderer.tldraw.v2.shape.rectangle_geo_shape import (
     finalize_geo_rectangle,
@@ -144,6 +148,9 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
     shape_patterns: Dict[str, cairo.SurfacePattern]
     """Cached rendered individual shapes for current presentation/slide."""
 
+    image_cache: ImageCache
+    """Decoded uploads and read failures for the current presentation and slide."""
+
     bbb_version: Version
 
     def __init__(
@@ -158,6 +165,7 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
         self.presentation_slide = {}
         self.shapes = {}
         self.shape_patterns = {}
+        self.image_cache = {}
         self.transform = transform
         self.bbb_version = bbb_version
 
@@ -181,8 +189,8 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
             print("\tTldraw: presentation did not change")
             return
 
-        # Only keep cached shape patterns for the current presentation/slide
         self.shape_patterns.clear()
+        self.image_cache.clear()
 
         self.presentation = presentation
         self.slide = self.presentation_slide.get(presentation, 0)
@@ -203,13 +211,31 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
             print("\tTldraw: slide did not change")
             return
 
-        # Only keep cached shape patterns for the current presentation/slide
         self.shape_patterns.clear()
+        self.image_cache.clear()
 
         self.slide = slide
         self.presentation_slide[presentation] = slide
         self.shapes_changed = True
         print(f"\tTldraw: presentation: {presentation}, slide: {slide}")
+
+    def release_unused_image(self, src: str, presentation: str, slide: int) -> None:
+        if presentation != self.presentation or slide != self.slide:
+            return
+
+        filename = upload_filename(src)
+        if filename is None or filename not in self.image_cache:
+            return
+
+        for shape in self.shapes[presentation][slide].values():
+            if (
+                isinstance(shape, ImageShape)
+                and shape.src is not None
+                and upload_filename(shape.src) == filename
+            ):
+                return
+
+        del self.image_cache[filename]
 
     def add_shape_event(self, event: tldraw.AddShapeEvent) -> None:
         """Handler for tldraw AddShapeEvent updates."""
@@ -222,7 +248,13 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
 
         if id in self.shapes[presentation][slide]:
             shape = cast(Shape, self.shapes[presentation][slide][id])
-            shape.update_from_data(data)
+            if isinstance(shape, ImageShape):
+                previous_src = shape.src
+                shape.update_from_data(data)
+                if previous_src is not None and previous_src != shape.src:
+                    self.release_unused_image(previous_src, presentation, slide)
+            else:
+                shape.update_from_data(data)
             action = "updated"
         else:
             if "type" in data:
@@ -255,11 +287,15 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
         slide = event["slide"]
 
         try:
+            shape = self.shapes[presentation][slide][id]
             del self.shapes[presentation][slide][id]
         except KeyError:
             return
         except ValueError:
             return
+
+        if isinstance(shape, ImageShape) and shape.src is not None:
+            self.release_unused_image(shape.src, presentation, slide)
 
         try:
             del self.shape_patterns[id]
@@ -328,7 +364,7 @@ class TldrawRenderer(Generic[CairoSomeSurface]):
             elif isinstance(shape, HighlighterShape):
                 finalize_highlight(ctx, id, shape)
             elif isinstance(shape, ImageShape):
-                finalize_image(ctx, id, shape, self.directory)
+                finalize_image(ctx, id, shape, self.directory, self.image_cache)
             elif isinstance(shape, LineShape):
                 finalize_line(ctx, id, shape)
             elif isinstance(shape, OvalGeoShape):
